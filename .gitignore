@@ -5,3 +5,4 @@ __pycache__/
 Разработка/
 *.json
 *.lnk
+/RVCEditor.exe

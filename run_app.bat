@@ -1,8 +1,11 @@
 @echo off
+setlocal
 cd /d "%~dp0"
-cd ..
-set RVC_ROOT=%cd%
-cd app
-
-"%RVC_ROOT%\runtime\python.exe" main.py
-pause
+if not exist "RVCEditor.exe" (
+    call build.bat
+    if errorlevel 1 (
+        pause
+        exit /b 1
+    )
+)
+start "" "%~dp0RVCEditor.exe" %*

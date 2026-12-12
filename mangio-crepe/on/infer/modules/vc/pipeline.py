@@ -92,7 +92,9 @@ class Pipeline(object):
     ):
         """Mangio-crepe с настраиваемым hop_length"""
         x = x.astype(np.float32)
-        x /= np.quantile(np.abs(x), 0.999)
+        scale = np.quantile(np.abs(x), 0.999)
+        if scale > 0:
+            x /= scale
         audio = torch.from_numpy(x).to(self.device, copy=True)
         audio = torch.unsqueeze(audio, dim=0)
         if audio.ndim == 2 and audio.shape[0] > 1:
@@ -378,14 +380,15 @@ class Pipeline(object):
             and os.path.exists(file_index)
             and index_rate != 0
         ):
-            try:
+            key = (file_index, os.stat(file_index).st_mtime_ns)
+            if getattr(self, "_index_key", None) != key:
+                self._index_key = self._index_data = None
                 index = faiss.read_index(file_index)
-                # big_npy = np.load(file_big_npy)
-                big_npy = index.reconstruct_n(0, index.ntotal)
-            except:
-                traceback.print_exc()
-                index = big_npy = None
+                self._index_data = (index, index.reconstruct_n(0, index.ntotal))
+                self._index_key = key
+            index, big_npy = self._index_data
         else:
+            self._index_key = self._index_data = None
             index = big_npy = None
         audio = signal.filtfilt(bh, ah, audio)
         audio_pad = np.pad(audio, (self.window // 2, self.window // 2), mode="reflect")

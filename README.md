@@ -1,51 +1,37 @@
-# RVC Editor
+# RVC Editor for Windows
 
-A standalone GUI application for voice conversion using RVC v2 models. Built on top of [RVC WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) with added features for efficient audio editing, version control, and batch processing.
+The desktop editor now runs as a native Go application. The original Python/Tk editor remains available through `run_legacy.bat`. Keep the `app` folder immediately below the RVC installation.
 
-## Features
+**Запуск** — откройте `run_app.bat` или `RVCEditor.exe`. Выберите модель и индекс на вкладке «Конвертация». В редакторе откройте аудио, выделите фрагмент на нижней дорожке и нажмите **R**. Результат появится на верхней дорожке. **Ctrl+S** экспортирует WAV. Вне обработанных фрагментов результат содержит тишину.
 
-### Core
-- **Waveform Editor** — Real-time audio editing with source/result comparison
-- **Version Control** — Non-destructive editing with unlimited conversion versions per segment
-- **Undo/Redo** — Full operation history with Ctrl+Z / Ctrl+Y
-- **Markers System** — Split audio into segments for selective conversion
-- **Blend Modes** — Crossfade on segment boundaries (0/15/30/60/120 ms)
+## Installation and build
 
-### Batch Processing
-- **Folder Conversion** — Process entire folders with consistent settings
-- **Multi-Convert** — Apply multiple parameter presets to the same files
-- **12 Quick Presets** — Save and load complete configurations with F1-F12
+1. Place the repository in `RVC/app`. The built Windows x64 executable runs directly. To build from source, install Go 1.24 or newer and run `build.bat`. The launcher builds on first use if the executable is missing. Rebuild after changing Go code. The build copies the speaker icon from the local Windows volume mixer (`System32/SndVol.exe`) into the executable.
+2. Keep the existing RVC v2 environment in the parent directory, including `runtime/python.exe`, `configs`, `infer`, HuBERT, RMVPE, `assets/weights/*.pth` and `logs/**/*.index`. Select a model and an optional index on the Conversion tab.
+3. Keep `ffmpeg.exe` in the RVC root, its `bin` or `runtime` folder, or on PATH for compressed inputs, resampling, RVC and compressed exports.
+4. Launch `run_app.bat` or `RVCEditor.exe [audio-file]`. The editor reads existing settings and presets, and reopens the last source if it is still available. Avoid editing the same project in two app instances.
 
-### Audio
-- **Stereo Support** — Process Full/Left/Right channel separately
-- **Audio Device Selection** — Choose output device for playback
-- **Format Export** — WAV, FLAC, MP3, M4A output formats
+The Go application handles the window, waveform rendering, WAV I/O, playback, segment mixing, undo, presets, exports and job scheduling. Opening PCM WAVs and editing existing parts works without loading Python or CUDA. Inference for existing PyTorch checkpoints still uses the external RVC runtime. The Go process starts `bridge.py` on demand, reuses one model and FAISS index across requests and unloads the worker after two idle minutes. **Unload RVC** frees it immediately. Only load models from trusted sources.
 
-### Extensions
-- **Mangio-Crepe Support** — Added F0 method with configurable hop_length
-- **Multi-language** — English, Russian, Chinese (auto-detected)
+The bundled Mangio-Crepe modules are imported privately. Neither launcher needs to overwrite the parent WebUI installation.
 
-## Screenshots
+## Interface
 
-![Editor Tab](assets/img1.png)
+The following previews use synthetic audio rendered by the Go interface.
 
-![Conversion Tab](assets/img3.png)
+![Editor](assets/editor-go.png)
 
-## Requirements
+Scroll over the source track or use **Shift + mouse wheel** over either track to pan along the timeline. A single wheel notch moves 3% of the visible range. Fast turns in one direction ramp up to 9% per notch. Reversing direction cancels any remaining movement. Fine wheel deltas move proportionally. **Ctrl + mouse wheel** zooms around the pointer. Clicking the waveform stops scrolling immediately. The overview keeps both positive and negative peaks. As you zoom in, the editor connects actual sample values and marks each sample when there is enough space.
 
-- **Base**: [RVC20240604Nvidia.7z](https://huggingface.co/lj1995/VoiceConversionWebUI/tree/main) (or compatible RVC v2 build)
-- **Trained Models**: `.pth` files in `assets/weights/`
-- **Index Files**: `.index` files in `logs/` subfolders
-- **FFmpeg**: Required for MP3/M4A export (place `ffmpeg.exe` in RVC root)
+![Sample view](assets/samples-go.png)
 
-## Installation
+For long recordings the editor scans the source once per open to build a multi-resolution overview for all available channels. Large PCM WAV and RF64 files stay on disk. Compressed sources need temporary disk space for a decoded WAV until the project closes. The detail view reuses overlapping samples as you pan and reads only the newly visible edge, including one sample for the final line segment. Silent gaps between result parts use no sample buffers. Memory for the mix still grows with the duration of the populated parts. Model inference has its own memory requirements.
 
-1. Download and extract [RVC20240604Nvidia.7z](https://huggingface.co/lj1995/VoiceConversionWebUI/tree/main)
-2. Clone or download this repository
-3. Copy the `app` folder into your RVC root directory
-4. Run `app/run_app.bat`
+![Output selection](assets/device-go.png)
 
-> **Note**: On first launch, mangio-crepe files will be automatically patched into RVC. This adds the `mangio-crepe` F0 method with hop_length parameter support.
+![Conversion](assets/conversion-go.png)
+
+![Multi-convert](assets/multi-go.png)
 
 ## Tabs Overview
 
@@ -55,19 +41,23 @@ Interactive waveform editor for precise vocal conversion:
 
 | Element | Description |
 |---------|-------------|
-| **Source Track (S)** | Original audio waveform with markers |
-| **Result Track (R)** | Converted audio with part groups |
+| **Source Track (S)** | Lower track with the original waveform and markers |
+| **Result Track (R)** | Upper track with converted audio and part groups |
 | **Markers** | Orange lines — segment boundaries (drag to move) |
 | **Part Groups** | Purple/gray bars — converted segments with version history |
 | **Green Line** | Playback position |
 | **Yellow Line** | Cursor position |
 | **Blue Area** | Current selection |
 
-**Source Mode Button** (left of timeline):
-- `F` — Full stereo mix (default)
+The output list refreshes from Windows each time you open it. Connect headphones, open the list and choose them. If a selected endpoint disappears, the editor falls back to the system default.
+
+Click the channel button below the source waveform to cycle through F → L → R → F. This selects the audio sent to RVC. The waveform and preview follow the same setting, which is saved in the project.
+- `F` — Mix of left and right at equal levels (default)
 - `L` — Left channel only
 - `R` — Right channel only
 - `M` — Mono (for mono files)
+
+The editor supplies up to 128 ms of source audio beyond the right edge to RVC and fills any missing context with silence. It trims the extra audio after resampling. The first converted sample is placed at the selection start, and the sample at the exclusive end is left untouched. Blending with an existing result takes place inside the selection.
 
 **Blend Buttons** (right of timeline):
 - `0` — No crossfade (hard cut)
@@ -83,15 +73,18 @@ Interactive waveform editor for precise vocal conversion:
 
 ### Conversion Tab
 
-Standard folder-based batch conversion:
+Recent models appear above the model list on both conversion tabs. Click a name to select it with the same index matching as the list. The most recent model is on the right. The editor keeps up to 16 unique models and drops older names when space runs out.
 
+For folder conversion, follow these steps.
+
+- Choose the channel for folder processing. Conversion and Multi-convert share this setting independently of the editor. Mono files use their only channel.
 - Select model and index file
 - Configure all RVC parameters
 - Convert all audio files from input folder
 
 ### Multi-Convert Tab
 
-Process files with multiple parameter combinations:
+Select the saved presets to apply to every input. Each output gets a slot suffix, for example `song_F2.wav`. Click a preset button on Conversion to save a slot. Press its function key to load it.
 
 - Uses current model, pitch, and format settings
 - Applies different Index Rate / Protect / F0 combinations
@@ -101,14 +94,21 @@ Process files with multiple parameter combinations:
 
 ### Global
 
+Ctrl+O opens a source. Escape cancels an active conversion. A cancelled batch keeps completed outputs.
+
+
 | Key | Action |
 |-----|--------|
-| `F1` - `F12` | Load preset |
+| `Alt+Down` | Open the output list in the editor or the model list on either conversion tab |
+| `Up` / `Down`, `Enter`, `Esc` | Navigate, confirm or dismiss a list. Type to find a matching item |
+| `F1` - `F12` | Load a preset. In the editor this also starts conversion |
 | `Ctrl+F1` | Toggle "load model" on preset load |
 | `Ctrl+F2` | Toggle "load pitch" on preset load |
 | `Ctrl+F3` | Toggle "load F0 method" on preset load |
 
 ### Editor Tab — Playback & Navigation
+
+The yellow cursor marks the paste position. The green playhead and the time counter follow playback. Space and the toolbar button play the selection from its left edge or start at the yellow cursor if nothing is selected. Stopping playback leaves the cursor and selection in place. Pressing Play again repeats the same range. Right-click previews from the pointer without moving the paste position.
 
 | Key | Action |
 |-----|--------|
@@ -123,16 +123,23 @@ Process files with multiple parameter combinations:
 | Key | Action |
 |-----|--------|
 | `R` | Run conversion on selection (or entire file) |
-| `I` | Add marker at cursor / Add markers at selection bounds |
+| `I` | Add a marker or mark selection bounds. Inside a result part, duplicate the selected range |
+| `L` | Add a silent version over a selection |
+| `Ctrl+C` / `Ctrl+V` | Copy the selected result audio / paste at the yellow cursor |
+| `+` / `-` | Adjust gain by 1 dB |
+| `Ctrl+S` | Export WAV |
+| `Home` / `End` | Jump to the selection or part boundary, then the track boundary |
 | `Delete` | Delete current version (switch to previous) |
 | `Ctrl+Z` | Undo |
 | `Ctrl+Y` / `Ctrl+Shift+Z` | Redo |
+
+Copy works while playing and keeps the selected result audio available across project switches. Paste creates a version without shifting later audio. Only the portion that fits before the end of the destination is written. The clipboard retains the full selection. A different destination sample rate is handled by FFmpeg.
 
 ### Editor Tab — Version Switching
 
 | Key | Action |
 |-----|--------|
-| `0` | Switch to original (base) in part under cursor |
+| `0` | Switch to underlying mix (base) in part under cursor |
 | `1` - `9` | Switch to version N and start playback |
 | `Wheel` (on Result) | Switch between versions |
 | `Caps Lock ON` | Replace mode — overwrite nested parts when switching |
@@ -163,9 +170,9 @@ The Editor is optimized for rapid A/B comparison:
 
 1. Load audio, select a region
 2. Press `F1` → preset loads, conversion runs automatically
-3. Press `1` to hear result, `0` for original
+3. Press `1` to hear result, `0` for the underlying mix when available
 4. Press `F2` → different preset, new version added
-5. Use `0`-`9` to compare: `0` = original, `1` = first, `2` = second...
+5. Use `0`-`9` to compare: `0` = underlying mix if present, `1` = first, `2` = second...
 6. Press `Delete` to remove bad versions
 7. Save final result
 
@@ -184,35 +191,30 @@ Blend creates crossfade on part boundaries to avoid clicks:
 |-------|----------|
 | `0` | Hard cuts, no blending |
 | `15` | Minimal blend, preserves transients |
-| `30` | Default, good for most vocals |
+| `30` | Good for most vocals |
 | `60` | Smooth transitions |
 | `120` | Very smooth, may affect timing |
 
-**How it works**:
-- When switching from original to converted (or vice versa)
-- Left boundary: fade from previous audio to new
-- Right boundary: fade from new audio back to next segment
-- Only applies when part has a base (original) saved
+The selected linear or equal-power curve blends a layer with the audible mix beneath it. The fade is limited to half the available part length.
 
 ## Part Groups
 
 Each converted segment becomes a Part Group:
 
-- **Base** — Original audio (saved automatically on first convert)
+- **Base** — Underlying mix, available when placing a part over non-silent audio
 - **Versions** — Each conversion adds a new version
 - **Active version** — Currently applied to result
 
 **Visual indicators**:
-- Gray bar = showing base (original)
+- Gray bar = showing the underlying mix
 - Purple bar = showing converted version
-- Brighter purple = multiple versions available
 - Numbers show: current/total versions
 
 **Operations** (right-click menu):
 - Switch to any version
 - Delete current version
 - Keep only current (delete others)
-- Delete part (restore original)
+- Delete part (reveal the underlying mix)
 - Flatten all parts (merge to single result)
 
 ## Nested Parts
@@ -238,10 +240,9 @@ Full operation history with automatic save:
 - Add/remove/move markers
 - Resize parts
 
-**Storage**:
-- Deleted files moved to `trash/` folder (not permanently deleted)
-- Audio chunks saved for restoration
-- Old trash cleaned after 48 hours
+**Storage**
+
+History stores up to 5,000 metadata snapshots. Versions have unique WAV filenames and remain in `parts/` for undo and redo. Unreferenced files are not automatically purged. The project and history are saved after edits. The legacy `result.wav` cache is refreshed when switching files or closing the editor. Ctrl+S exports a 24-bit dual-mono WAV.
 
 ## Stereo Processing
 
@@ -270,60 +271,39 @@ The source mode is saved per-version, so you can compare conversions from differ
 | **RMS Mix** | 0-1 | Volume envelope mixing ratio |
 | **Resample** | 0 / frequency | Output sample rate (0 = keep original) |
 
-## Project Structure
+## Development
 
+- `main_windows.go`, `events_windows.go`, `actions_windows.go` handle startup and window events.
+- `surface_windows.go`, `studio_windows.go`, `conversion_windows.go`, `waveform_windows.go` render the UI and handle its controls.
+- `peaks.go` and `waveview_windows.go` build the overview and draw waveforms.
+- `audio.go`, `pcm.go`, `playback_windows.go`, `mix.go` and `project.go` handle PCM, WinMM playback, layering and project history.
+- `config.go`, `engine.go`, `bridge.py` handle parameters, scheduling, format conversion and the private RVC worker.
+- `settings.json` and `presets.json` live in the app folder. Project data lives under `<output>/editor/<source name>/`. Existing projects keep their directory until the source is reopened.
+
+Run the following from PowerShell in the app directory.
+
+```powershell
+go test ./...
+go vet ./...
+go test -run '^$' -bench 'BenchmarkWaveform|BenchmarkPan' -benchmem
+
+# Optional GPU/runtime integration test with the model selected in settings.json
+$env:RVC_TEST = "1"
+go test -run TestRVC -count=1 -v
+Remove-Item Env:RVC_TEST
+
+# Optional 6-hour, 48 kHz, 24-bit stereo test, needs 6.22 GB of temporary space
+$env:RVC_LONG = "1"
+go test -run TestSixHours -count=1 -v
+Remove-Item Env:RVC_LONG
+
+# Offscreen synthetic previews, without desktop capture
+$env:RVC_PREVIEW = "temp/preview"
+go test -run TestStudio -count=1
+Remove-Item Env:RVC_PREVIEW
 ```
-app/
-├── main.py           # Entry point, mangio-crepe patcher
-├── gui.py            # Main window, tabs, preset system
-├── editor.py         # Waveform editor, part groups, playback
-├── converter.py      # RVC wrapper, audio processing
-├── config_app.py     # Paths, defaults, settings I/O
-├── parts.py          # Part group management
-├── history.py        # Undo/redo system
-├── waveform.py       # Canvas rendering, mouse handling
-├── presets.py        # F1-F12 preset management
-├── widgets.py        # Custom UI components
-├── lang.py           # Translations
-├── mangio-crepe/     # Patched RVC files for hop_length support
-│   └── on/
-├── input/            # Default input folder
-├── output/           # Default output folder
-│   └── editor/       # Editor projects auto-save here
-└── run_app.bat       # Launcher script
-```
 
-## Files Generated
-
-| File | Location | Purpose |
-|------|----------|---------|
-| `settings.json` | `app/` | Window state, last used settings |
-| `presets.json` | `app/` | Saved F1-F12 presets |
-| `project.json` | `output/editor/{name}/` | Editor session (markers, parts, view state) |
-| `history.json` | `output/editor/{name}/` | Undo/redo operation history |
-| `result.wav` | `output/editor/{name}/` | Current result audio |
-| `*.wav` | `output/editor/{name}/parts/` | Part group versions |
-| `*.wav` | `output/editor/{name}/trash/` | Deleted files (for undo) |
-
-## Troubleshooting
-
-**"Module not found" errors**  
-Ensure you're running from within the RVC environment. Use `run_app.bat` which activates the correct Python.
-
-**Model not loading**  
-Check that `.pth` files are in `assets/weights/` and `.index` files are in `logs/` subfolders.
-
-**No audio output in Editor**  
-Click the refresh button (🔄) next to the audio device selector. Try selecting a different output device.
-
-**FFmpeg not found**  
-Place `ffmpeg.exe` in the RVC root folder for MP3/M4A export support.
-
-**Undo not working**  
-Undo history is per-project. Make sure you have the same file loaded. History is saved to `history.json`.
-
-**Clicks at segment boundaries**  
-Increase Blend value (try 30 or 60 ms). This adds crossfade at transitions.
+If conversion fails, open the log at bottom right. Check the model, index, runtime and FFmpeg paths. A missing part WAV or malformed JSON is reported instead of silently discarding the project.
 
 ## License
 

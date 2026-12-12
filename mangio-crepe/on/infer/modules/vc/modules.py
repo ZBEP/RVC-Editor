@@ -160,6 +160,8 @@ class VC:
         rms_mix_rate,
         protect,
         crepe_hop_length,
+        *,
+        editor_frames=None,
     ):
         if input_audio_path is None:
             return "You need to upload an audio", None
@@ -169,6 +171,30 @@ class VC:
             audio_max = np.abs(audio).max() / 0.95
             if audio_max > 1:
                 audio /= audio_max
+            tgt_sr = resample_sr if resample_sr >= 16000 else self.tgt_sr
+            if editor_frames is not None:
+                input_frames = len(audio)
+                if editor_frames == 0:
+                    # Batch jobs finish here. Use the exact WAV duration when
+                    # available, including audio that was resampled to 16 kHz.
+                    frames = round(input_frames * tgt_sr / 16000)
+                    if input_audio_path.lower().endswith(".wav"):
+                        try:
+                            source = sf.info(input_audio_path)
+                        except (RuntimeError, OSError):
+                            pass  # FFmpeg also reads codecs unsupported by libsndfile.
+                        else:
+                            frames = round(source.frames * tgt_sr / source.samplerate)
+                if audio_max == 0:
+                    # A silent channel must stay silent, even on a noisy model.
+                    if editor_frames:
+                        frames = round((editor_frames + 2048) * tgt_sr / 16000)
+                    return "Silent input", (tgt_sr, np.zeros(frames, dtype=np.int16))
+                # The model loses part of its last analysis window. Keep actual
+                # source context when available, extending only at end of file.
+                tail = (editor_frames or input_frames) + 2048 - input_frames
+                if tail > 0:
+                    audio = np.pad(audio, (0, tail))
             times = [0, 0, 0]
 
             if self.hubert_model is None:
@@ -181,8 +207,9 @@ class VC:
                     .strip("\n")
                     .strip('"')
                     .strip(" ")
-                    .replace("trained", "added")
                 )
+                if editor_frames is None:
+                    file_index = file_index.replace("trained", "added")
             elif file_index2:
                 file_index = file_index2
             else:
@@ -209,10 +236,11 @@ class VC:
                 crepe_hop_length,
                 f0_file,
             )
-            if self.tgt_sr != resample_sr >= 16000:
-                tgt_sr = resample_sr
-            else:
-                tgt_sr = self.tgt_sr
+            # Editor segments are trimmed in Go after resampling to the source rate.
+            if editor_frames == 0:
+                if len(audio_opt) < frames:
+                    raise ValueError(f"Short RVC output: {len(audio_opt)} of {frames} frames")
+                audio_opt = audio_opt[:frames]
             index_info = (
                 "Index:\n%s." % file_index
                 if os.path.exists(file_index)

@@ -3,8 +3,6 @@
 
 import os
 import sys
-import hashlib
-import shutil
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 RVC_ROOT = os.path.dirname(APP_DIR)
@@ -20,45 +18,11 @@ os.environ["RVC_ROOT"] = RVC_ROOT
 from lang import tr
 
 
-def get_file_hash(path):
-    if not os.path.exists(path):
-        return None
-    with open(path, 'rb') as f:
-        return hashlib.md5(f.read()).hexdigest()
-
-
-def ensure_mangio_crepe():
-    files = [
-        "infer-web.py",
-        os.path.join("infer", "modules", "vc", "modules.py"),
-        os.path.join("infer", "modules", "vc", "pipeline.py"),
-    ]
-    
-    src_dir = os.path.join(APP_DIR, "mangio-crepe", "on")
-    if not os.path.exists(src_dir):
-        print(f"[!] {tr('mangio-crepe folder not found:')} {src_dir}")
-        return False
-    
-    updated = []
-    for rel_path in files:
-        src = os.path.join(src_dir, rel_path)
-        dst = os.path.join(RVC_ROOT, rel_path)
-        
-        if not os.path.exists(src):
-            print(f"[!] {tr('File not found:')} {src}")
-            continue
-            
-        if get_file_hash(src) != get_file_hash(dst):
-            os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
-            shutil.copy2(src, dst)
-            updated.append(os.path.basename(rel_path))
-    
-    if updated:
-        print(f"[+] {tr('mangio-crepe files updated:')} {', '.join(updated)}")
-    return True
-
-
-ensure_mangio_crepe()
+# Keep the old launcher from overwriting the external RVC installation.
+# Resolve our bundled implementation before the installed modules.
+import infer.modules.vc
+infer.modules.vc.__path__.insert(0, os.path.join(
+    APP_DIR, "mangio-crepe", "on", "infer", "modules", "vc"))
 
 from dotenv import load_dotenv
 env_path = os.path.join(RVC_ROOT, ".env")
