@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,11 +136,14 @@ func readJSON(path string, dst any) error {
 
 // Publish only completed writes. The temporary file stays on the same volume.
 func atomicWrite(path string, write func(io.Writer) error) error {
+	return atomicWriteContext(context.Background(), path, write)
+}
+func atomicWriteContext(ctx context.Context, path string, write func(io.Writer) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".rvc-*"+filepath.Ext(path))
+	f, err := os.CreateTemp(dir, ".rvc-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -151,6 +155,9 @@ func atomicWrite(path string, write func(io.Writer) error) error {
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return os.Rename(f.Name(), path)
 }

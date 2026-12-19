@@ -48,6 +48,10 @@ var unsupported = errors.New("unsupported WAV encoding")
 
 // Render mono or dual-mono PCM directly in bounded chunks.
 func writeWAV(path string, a Audio, start, end int, mode string, stereo bool) error {
+	return writeWAVContext(context.Background(), path, a, start, end, mode, stereo)
+}
+
+func writeWAVContext(ctx context.Context, path string, a Audio, start, end int, mode string, stereo bool) error {
 	if a.Channels != 1 && a.Channels != 2 || mode != "L" && mode != "R" && mode != "F" && !(mode == "M" && a.Channels == 1) {
 		return fmt.Errorf("invalid channel %q (%d channels)", mode, a.Channels)
 	}
@@ -58,7 +62,7 @@ func writeWAV(path string, a Audio, start, end int, mode string, stereo bool) er
 	if start < 0 || end > a.frames() || end <= start {
 		return fmt.Errorf("invalid WAV range %d..%d", start, end)
 	}
-	return atomicWrite(path, func(w io.Writer) error {
+	return atomicWriteContext(ctx, path, func(w io.Writer) error {
 		header := pcmHeader(a.Rate, channels, step, end-start)
 		if _, err := w.Write(header); err != nil {
 			return err
@@ -67,6 +71,9 @@ func writeWAV(path string, a Audio, start, end int, mode string, stereo bool) er
 		scale := 1 << (step*8 - 1)
 		var scratch audioBuffer
 		for start < end {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			count := min(8192, end-start)
 			if a.mix != nil && start+count < end && a.mix.empty(start, start+count) {
 				if seeker, ok := w.(io.Seeker); ok {

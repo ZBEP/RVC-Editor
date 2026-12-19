@@ -41,8 +41,12 @@ func proc(hwnd w.HWND, msg uint32, wp, lp uintptr) uintptr {
 		w.SetTextColor(w.HDC(wp), rgb(ink))
 		return uintptr(u.editBG)
 	case w.WM_SETCURSOR:
-		if u.hover != "" && lp&0xffff == w.HTCLIENT {
-			w.SetCursor(w.LoadCursor(0, w.MAKEINTRESOURCE(w.IDC_HAND)))
+		if w.HWND(wp) != hwnd {
+			return 0 // Let the child edit control choose its own cursor.
+		}
+		var pt w.POINT
+		if lp&0xffff == w.HTCLIENT && w.GetCursorPos(&pt) && w.ScreenToClient(hwnd, &pt) {
+			setMouseCursor(u.cursorAt(units(int(pt.X), u.dpi), units(int(pt.Y), u.dpi), key(w.VK_SHIFT)))
 			return 1
 		}
 		return w.DefWindowProc(hwnd, msg, wp, lp)
@@ -78,6 +82,10 @@ func proc(hwnd w.HWND, msg uint32, wp, lp uintptr) uintptr {
 		}
 		if !u.controls(msg, x, y) {
 			u.mouse(msg, x, y)
+			// While captured Windows does not send WM_SETCURSOR.
+			if (msg == w.WM_LBUTTONDOWN || msg == w.WM_LBUTTONDBLCLK) && u.drag.kind != "" {
+				setMouseCursor(u.cursorAt(x, y, key(w.VK_SHIFT)))
+			}
 		}
 	case w.WM_CAPTURECHANGED:
 		if d := u.drop; d != nil {
@@ -128,6 +136,37 @@ func proc(hwnd w.HWND, msg uint32, wp, lp uintptr) uintptr {
 		return w.DefWindowProc(hwnd, msg, wp, lp)
 	}
 	return 0
+}
+
+func setMouseCursor(id uintptr) {
+	w.SetCursor(w.LoadCursor(0, w.MAKEINTRESOURCE(id)))
+}
+
+func (u *window) cursorAt(x, y int, shift bool) uintptr {
+	kind := u.drag.kind
+	if kind == "" {
+		if d := u.drop; d != nil {
+			if d.row(x, y) >= 0 {
+				return w.IDC_HAND
+			}
+			return w.IDC_ARROW
+		}
+		if u.slider.key != "" || u.pressed != "" || u.at(x, y).key != "" {
+			return w.IDC_HAND
+		}
+		kind = u.trackTarget(x, y).kind
+		if kind == "resize" && shift {
+			return w.IDC_ARROW // Shift-click extends the selection instead.
+		}
+	}
+	switch kind {
+	case "left", "right", "marker", "resize":
+		return w.IDC_SIZEWE
+	case "move":
+		return w.IDC_SIZEALL
+	default:
+		return w.IDC_ARROW
+	}
 }
 
 func (u *window) controls(msg uint32, x, y int) bool {

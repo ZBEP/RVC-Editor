@@ -83,8 +83,18 @@ func (a Audio) hasSignal(start, end int, threshold float32) bool {
 	return false
 }
 
+func blendSample(next, old float32, i, length, curve int) float32 {
+	t := float64(i) / float64(length-1)
+	a, b := t, 1-t
+	if curve == 1 {
+		a, b = math.Sincos(t * math.Pi / 2)
+	}
+	return next*float32(a) + old*float32(b)
+}
+
 func (a Audio) applyPart(g *Part, wav Audio) error {
 	start, end, origin := g.Start, g.End, g.Start
+	left, right := start, end
 	file := g.Files[g.Active]
 	if wav.frames() > 0 {
 		v := g.Versions[g.Active]
@@ -94,11 +104,24 @@ func (a Audio) applyPart(g *Part, wav Audio) error {
 		if start >= end {
 			return nil
 		}
+		left, right = start, end
+		if v.WavEnd > v.WavStart {
+			left = max(left, v.WavStart)
+			right = min(right, v.WavEnd)
+		}
 	}
 	gain := float32(math.Pow(10, float64(g.DB)/20))
-	fade := min(max(0, g.Blend)*a.Rate/1000, (end-start)/2)
-	if fade > 0 && !a.hasSignal(start, end, .0001) {
-		fade = 0
+	// The Python editor sizes the fade against the full fragment, including
+	// any area beyond the recorded version. Only edges with a signal below
+	// them are blended, independently of each other.
+	fade := 0
+	fadeIn, fadeOut := false, false
+	if g.Blend > 0 && g.size() >= 200 {
+		fade = max(20, min(g.Blend*a.Rate/1000, g.size()/4))
+		if left <= g.End-fade {
+			fadeIn = a.hasSignal(left, left+fade, .0001)
+			fadeOut = right > left+fade && a.hasSignal(right-fade, right, .0001)
+		}
 	}
 	var buf audioBuffer
 	for pos := start; pos < end; {
@@ -114,7 +137,7 @@ func (a Audio) applyPart(g *Part, wav Audio) error {
 				}
 				src = part.Data
 			}
-			if fade == 0 && gain == 1 && src != nil {
+			if !fadeIn && !fadeOut && gain == 1 && src != nil {
 				copy(dst, src)
 			} else {
 				for i, old := range dst {
@@ -122,14 +145,14 @@ func (a Audio) applyPart(g *Part, wav Audio) error {
 					if src != nil {
 						x = src[i] * gain
 					}
-					// The blend is relative to the whole part, never to a page.
-					if j := min(pos+i-start, end-1-pos-i); j < fade && fade > 1 {
-						t := float64(j) / float64(fade-1)
-						a, b := t, 1-t
-						if g.Curve == 1 {
-							a, b = math.Sincos(t * math.Pi / 2)
-						}
-						x = x*float32(a) + old*float32(b)
+					offset := pos + i
+					if fadeIn && offset >= left && offset < left+fade {
+						x = blendSample(x, old, offset-left, fade, g.Curve)
+					}
+					// When an expanded fragment contains a short WAV, the two
+					// fades can overlap. Apply the right fade after the left.
+					if fadeOut && offset >= right-fade && offset < right {
+						x = blendSample(x, old, right-1-offset, fade, g.Curve)
 					}
 					dst[i] = x
 				}

@@ -27,6 +27,41 @@ func TestResultBadgeKeepsClipEdgesAccessible(t *testing.T) {
 	}
 }
 
+func TestPartHeaders(t *testing.T) {
+	u := window{width: 948, height: 628, p: &Project{Source: peaks(tone(10000))}}
+	u.p.Zoom = 1
+	whole := &Part{End: u.p.n(), Files: []string{"a", "b"}, Versions: make([]*Version, 2)}
+	outer := &Part{Start: 1000, End: 8000, Files: []string{"a", "b"}, Versions: make([]*Version, 2), Order: 1}
+	inner := &Part{Start: 2000, End: 5000, Files: []string{base, "v"}, Versions: make([]*Version, 2), HasBase: true, Active: 1, Order: 2}
+	single := &Part{Start: 8000, End: 9000, Files: []string{"a"}, Versions: make([]*Version, 1), Order: 3}
+	u.p.Parts = []*Part{inner, single, outer, whole}
+	s := &u.surface
+	s.width, s.height, s.dpi = u.width, u.height, 96
+	s.pixels = make([]uint32, s.width*s.height)
+	check := func(row, frame, color int, part *Part) {
+		t.Helper()
+		x, y := u.x(frame), trackTop+1+row*barStep+barHeight/2
+		if got := int(s.pixels[y*s.width+x]); got != color || u.barAt(x, y) != part {
+			t.Fatalf("row %d frame %d: got #%06x, want #%06x and matching hit area", row, frame, got, color)
+		}
+	}
+	u.drawPartHeaders()
+	check(0, 1500, partNeutral, whole)
+	check(1, 1500, partActive, outer)
+	check(1, 3000, partNeutral, outer)
+	check(2, 3000, partActive, inner)
+	check(1, 8500, partNeutral, single)
+	inner.Active = 0
+	u.drawPartHeaders()
+	check(1, 3000, partActive, outer)
+	check(2, 3000, partNeutral, inner)
+	// A partial clip filling the viewport at high zoom is still a partial clip.
+	u.p.Zoom, u.p.Offset = 4, 3000
+	u.drawPartHeaders()
+	check(0, 4000, partNeutral, whole)
+	check(1, 4000, partActive, outer)
+}
+
 func TestStudio(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -60,7 +95,7 @@ func TestStudio(t *testing.T) {
 	p.B = &r
 	p.Cursor = l
 	p.Parts = []*Part{{Start: 0, End: a.frames(), Files: []string{"v1"}, Versions: []*Version{{Params: defaults()}}}, {Start: l, End: r, Files: []string{base, "v1", "v2"}, Versions: []*Version{nil, nil, nil}, HasBase: true, Active: 2}}
-	for _, sz := range [][3]int{{1140, 720, 96}, {948, 628, 96}, {1224, 800, 144}} {
+	for _, sz := range [][3]int{{1140, 720, 96}, {948, 628, 96}, {1024, 660, 120}, {1224, 800, 144}} {
 		u := window{width: sz[0], height: sz[1], p: p, s: Settings{Params: defaults(), Blend: 60, LoadF0: true}, presets: defaultPresets()}
 		u.s.Method = "mangio-crepe"
 		u.s.Model = "Studio Voice.pth"

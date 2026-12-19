@@ -243,4 +243,43 @@ func TestTransportWinMM(t *testing.T) {
 	if p.Cursor != cursor {
 		t.Fatal("end changed cursor")
 	}
+
+	// Clicking or selecting in either waveform must not change the live transport.
+	u.playFrom(l, l, r)
+	playing := u.player.h
+	if playing == 0 {
+		t.Fatal("did not start playback")
+	}
+	for _, tc := range []struct {
+		track, mode string
+		y           int
+	}{
+		{"source", p.Mode, u.middle() + 40},
+		{"result", "M", u.middle() - 40},
+		{"source", p.Mode, u.middle() + 40},
+	} {
+		x := u.x(40000)
+		u.mouse(w.WM_LBUTTONDOWN, x, tc.y)
+		u.mouse(w.WM_LBUTTONUP, x, tc.y)
+		if p.Track != tc.track || p.Cursor != u.sample(x) {
+			t.Fatalf("click did not update the edit cursor/track: %d / %s", p.Cursor, p.Track)
+		}
+		if u.player.h != playing || u.player.origin != l || u.player.start != l || u.player.end != r || u.player.mode != tc.mode {
+			t.Fatalf("click on %s interrupted or reset the transport", tc.track)
+		}
+	}
+	x, y := u.x(25000), u.middle()-40
+	u.mouse(w.WM_LBUTTONDOWN, x, y)
+	u.mouse(w.WM_MOUSEMOVE, x+40, y)
+	u.mouse(w.WM_LBUTTONUP, x+40, y)
+	if a, b := p.selection(); a != u.sample(x) || b != u.sample(x+40) || u.player.h != playing || u.player.origin != l || u.player.end != r {
+		t.Fatal("drag selection changed the live playback range")
+	}
+	if &u.player.audio.Data[0] != &p.Result.audio.Data[0] {
+		t.Fatal("did not switch the transport to the result audio")
+	}
+	u.mouse(w.WM_RBUTTONDOWN, x, y)
+	if u.player.h == 0 || u.player.start != u.sample(x) || u.player.end != p.n() {
+		t.Fatal("explicit right-click playback did not seek")
+	}
 }

@@ -46,33 +46,22 @@ func (u *window) dialog(text string, style uint32) int32 {
 	return w.MessageBox(u.h, str(text), str("RVC Editor"), style)
 }
 func (u *window) ask(s string) bool { return u.dialog(s, w.MB_YESNO|w.MB_ICONQUESTION) == w.IDYES }
-func (u *window) file(save bool) string {
+func (u *window) openFile() string {
 	var buf [32768]uint16
 	filter := "Audio\x00*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.wma;*.aac\x00*.*\x00*.*\x00\x00"
 	of := w.OPENFILENAME{HwndOwner: u.h, LpstrFile: &buf[0], NMaxFile: uint32(len(buf)), Flags: w.OFN_NOCHANGEDIR | w.OFN_EXPLORER | w.OFN_PATHMUSTEXIST}
 	of.LStructSize = uint32(unsafe.Sizeof(of))
-	if save {
-		filter = "WAV • PCM 24-bit\x00*.wav\x00\x00"
-		of.LpstrDefExt = str("wav")
-		of.Flags |= w.OFN_OVERWRITEPROMPT
-		of.LpstrInitialDir = str(u.p.Dir)
-		name := strings.ReplaceAll(stem(u.p.Path), "_(Vocals)_(No Reverb)", "")
-		if u.s.Model != "" {
-			name = stem(u.s.Model) + " " + name
-		} else {
-			name += "_converted"
-		}
-		copy(buf[:], utf16.Encode([]rune(name+".wav")))
-	} else {
-		of.Flags |= w.OFN_FILEMUSTEXIST
-		if u.s.File != "" {
-			of.LpstrInitialDir = str(filepath.Dir(u.s.File))
-		}
+	of.Flags |= w.OFN_FILEMUSTEXIST
+	if u.s.File != "" {
+		of.LpstrInitialDir = str(filepath.Dir(u.s.File))
 	}
 	f := utf16.Encode([]rune(filter))
 	of.LpstrFilter = &f[0]
-	if save && w.GetSaveFileName(&of) || !save && w.GetOpenFileName(&of) {
+	if w.GetOpenFileName(&of) {
 		return syscall.UTF16ToString(buf[:])
+	}
+	if code := w.CommDlgExtendedError(); code != 0 {
+		u.fail(fmt.Errorf("GetOpenFileName 0x%04X", code))
 	}
 	return ""
 }
@@ -105,6 +94,8 @@ type window struct {
 	versionWheel       int
 	clip               Audio
 	cancel             context.CancelFunc
+	saving             string
+	savedPath          string
 	callbacks          chan func()
 	closing, batchPage bool
 	drag               drag
@@ -113,10 +104,6 @@ type window struct {
 
 var ui window
 
-const top = 107
-const trackTop = top + 29
-
-func (u *window) bottom() int { return u.height - 88 }
 func (u *window) invalidate() {
 	u.surface.dirty = true
 	if u.h != 0 {

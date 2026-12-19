@@ -213,7 +213,7 @@ func (u *window) paint() {
 	playhead := -1
 	if u.player.h != 0 && !u.batchPage && u.p != nil && u.drop == nil {
 		playhead = u.player.position()
-		y := u.bottom() + 10
+		y := u.controlsY()
 		s.fill(57, y, 263, y+30, bg)
 		s.text(57, y, 206, 30, clock(playhead, u.p.rate())+"  /  "+clock(u.p.n(), u.p.rate()), ink, mono, false)
 		s.flush()

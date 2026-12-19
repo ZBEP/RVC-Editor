@@ -2,7 +2,9 @@
 
 The desktop editor now runs as a native Go application. The original Python/Tk editor remains available through `run_legacy.bat`. Keep the `app` folder immediately below the RVC installation.
 
-**Запуск** — откройте `run_app.bat` или `RVCEditor.exe`. Выберите модель и индекс на вкладке «Конвертация». В редакторе откройте аудио, выделите фрагмент на нижней дорожке и нажмите **R**. Результат появится на верхней дорожке. **Ctrl+S** экспортирует WAV. Вне обработанных фрагментов результат содержит тишину.
+**Запуск** — откройте `run_app.bat` или `RVCEditor.exe`. Выберите модель и индекс на вкладке «Конвертация». В редакторе откройте аудио, выделите фрагмент на нижней дорожке и нажмите **R**. Результат появится на верхней дорожке. Вне обработанных фрагментов результат содержит тишину.
+
+**Ctrl+S** экспортирует WAV в выбранную папку. После сохранения внизу окна появится путь к файлу. Нажмите **Показать**, чтобы выделить его в Проводнике. В папке проекта редактор отдельно хранит фрагменты, историю правок и служебный `result.wav`.
 
 ## Installation and build
 
@@ -195,7 +197,7 @@ Blend creates crossfade on part boundaries to avoid clicks:
 | `60` | Smooth transitions |
 | `120` | Very smooth, may affect timing |
 
-The selected linear or equal-power curve blends a layer with the audible mix beneath it. The fade is limited to half the available part length.
+The selected linear or equal-power curve blends each edge separately where the underlying result has audible signal. The fade at each edge is capped at one quarter of the fragment length. Fragments shorter than 200 samples are not blended, and settings above zero use a minimum of 20 samples when a fade applies. Adjacent clips without a layer beneath the join are not crossfaded.
 
 ## Part Groups
 

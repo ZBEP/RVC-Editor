@@ -27,6 +27,11 @@ func clock(i, sr int) string {
 	return fmt.Sprintf("%02d:%02d.%03d", ms/60000, ms/1000%60, ms%1000)
 }
 
+const (
+	barHeight = 18
+	barStep   = barHeight + 1
+)
+
 type bar struct {
 	g *Part
 	y int
@@ -34,32 +39,76 @@ type bar struct {
 
 func (u *window) bars() []bar {
 	var bars []bar
-	badge := u.trackBadges()[0]
 	for _, g := range u.p.Parts {
 		if g.End < u.p.Offset || g.Start > u.p.Offset+u.p.visible() {
 			continue
 		}
-		y := badge.y
+		bars = append(bars, bar{g: g})
+	}
+	// Place enclosing parts first, independent of the order of the edits.
+	slices.SortStableFunc(bars, func(a, b bar) int {
+		if a.g.Start != b.g.Start {
+			return a.g.Start - b.g.Start
+		}
+		return b.g.End - a.g.End
+	})
+	badge := u.trackBadges()[0]
+	ends := []int{0}
+	for i, b := range bars {
+		g, row := b.g, 0
 		// Keep both drag handles accessible when an edge falls under R.
-		if badge.inside(u.x(g.Start), y) || badge.inside(u.x(g.End), y) {
-			y += 23
+		if badge.inside(u.x(g.Start), badge.y) || badge.inside(u.x(g.End), badge.y) {
+			row++
 		}
-		for _, b := range bars {
-			if g.Start < b.g.End && b.g.Start < g.End {
-				y = max(y, b.y+23)
-			}
+		for row < len(ends) && ends[row] > g.Start {
+			row++
 		}
-		bars = append(bars, bar{g, min(y, u.middle()-22)})
+		if row == len(ends) {
+			ends = append(ends, 0)
+		}
+		ends[row] = g.End
+		bars[i].y = min(badge.y+row*barStep, u.middle()-barStep)
 	}
 	return bars
 }
 func (u *window) barAt(x, y int) *Part {
-	for _, b := range u.bars() {
-		if y >= b.y && y <= b.y+21 && x >= u.x(b.g.Start)-4 && x <= u.x(b.g.End)+4 {
-			return b.g
+	return u.partHandle(x, y).part
+}
+
+const edgeRadius = 6
+
+func (u *window) partHandle(x, y int) drag {
+	if y < trackTop || y >= u.middle() || len(u.p.Parts) == 0 {
+		return drag{}
+	}
+	// Reuse the painted rows instead of sorting parts on every mouse move.
+	bars := u.drawnBars
+	if bars == nil || u.surface.dirty || u.surface.tracksDirty {
+		bars = u.bars()
+	}
+	var target drag
+	best := edgeRadius + 1
+	for _, b := range bars {
+		if y < b.y || y >= b.y+barHeight {
+			continue
+		}
+		g := b.g
+		left, right := u.x(g.Start), u.x(g.End)
+		dl, dr := abs(x-left), abs(x-right)
+		// At a shared edge, grab the part on the pointer's side.
+		switch {
+		case dl <= dr && (dl < best || dl == best && x > left):
+			best, target = dl, drag{kind: "left", part: g}
+		case dr < best || dr == best && x <= right:
+			best, target = dr, drag{kind: "right", part: g}
+		case target.kind == "" && x > left && x < right:
+			target = drag{kind: "move", part: g}
 		}
 	}
-	return nil
+	if g := target.part; g != nil {
+		target.start, target.end = g.Start, g.End
+	}
+	return target
 }
 func (u *window) menu(items []string, active int) int {
 	h := w.CreatePopupMenu()
@@ -79,7 +128,11 @@ func (u *window) menu(items []string, active int) int {
 func (u *window) partMenu(g *Part) {
 	labels := []string{}
 	for i, f := range g.Files {
-		label := fmt.Sprintf("%d  ", i+1)
+		number := i + 1
+		if g.HasBase {
+			number = i
+		}
+		label := fmt.Sprintf("%d  ", number)
 		switch f {
 		case base:
 			label = tr("Base", "Основа", "原始")
@@ -128,6 +181,34 @@ type drag struct {
 	anchorX, threshold int
 }
 
+// Cursor feedback and button presses must resolve to the same handle.
+func (u *window) trackTarget(x, y int) drag {
+	p := u.p
+	if u.batchPage || p == nil || u.cancel != nil || x < gutter || x > u.width-14 || y < top || y >= u.bottom() {
+		return drag{}
+	}
+	if d := u.partHandle(x, y); d.part != nil {
+		return d
+	}
+	if y >= u.middle() && y <= u.middle()+22 {
+		for i, m := range p.Markers {
+			if abs(u.x(m)-x) <= edgeRadius {
+				return drag{kind: "marker", index: i, start: m}
+			}
+		}
+	}
+	if l, r := p.selection(); y >= trackTop && l < r {
+		dl, dr := abs(x-u.x(l)), abs(x-u.x(r))
+		if min(dl, dr) < edgeRadius {
+			if dr < dl {
+				l, r = r, l
+			}
+			return drag{kind: "resize", start: l, end: r}
+		}
+	}
+	return drag{kind: "select"}
+}
+
 func (u *window) beginHandleDrag(x int, d drag) {
 	d.anchorX = x
 	// At overview scale even a one-pixel tremor can mean seconds of audio.
@@ -156,6 +237,9 @@ func (u *window) handleFrame(x int) int {
 	delta := u.framesForPixels(dx)
 	if delta == 0 {
 		return origin
+	}
+	if d.kind == "resize" {
+		return max(0, min(u.p.n(), origin+delta))
 	}
 	return max(0, min(u.p.n(), u.snap(origin+delta, d.part, d.kind != "marker")))
 }
@@ -203,6 +287,9 @@ func (u *window) mouse(msg uint32, x, y int) {
 		case "select":
 			pos := u.sample(x)
 			p.B = &pos
+		case "resize":
+			pos, anchor := u.handleFrame(x), d.end
+			p.A, p.B = &anchor, &pos
 		case "marker":
 			p.Markers[d.index] = u.handleFrame(x)
 		case "left":
@@ -226,10 +313,11 @@ func (u *window) mouse(msg uint32, x, y int) {
 			} else if g != nil {
 				if g.Start != finished.start || g.End != finished.end {
 					u.fail(p.commit(true))
+					u.refreshPlaybackAudio()
 				}
 			} else {
 				l, r := p.selection()
-				if r-l <= 1 {
+				if l == r || finished.kind == "select" && r-l == 1 {
 					p.A = nil
 					p.B = nil
 				}
@@ -238,37 +326,38 @@ func (u *window) mouse(msg uint32, x, y int) {
 		u.invalidate()
 		return
 	}
-	if x < gutter || x > u.width-14 || y < top || y >= u.bottom() {
+	target := u.trackTarget(x, y)
+	if target.kind == "" {
 		return
 	}
-	u.stop()
+	defer u.invalidate()
+	if msg == w.WM_RBUTTONDOWN {
+		u.stop()
+	}
 	w.SetFocus(u.h)
 	pos := u.sample(x)
-	g := u.barAt(x, y)
+	g := target.part
 	if y < u.middle() {
 		p.Track = "result"
 	} else {
 		p.Track = "source"
 	}
-	if y >= u.middle() && y <= u.middle()+22 {
-		for i, m := range p.Markers {
-			if abs(u.x(m)-x) < 7 {
-				if msg == w.WM_RBUTTONDOWN {
-					switch u.menu([]string{tr("Remove marker", "Убрать метку", "删除标记"), tr("Clear markers", "Убрать все метки", "清除标记")}, -1) {
-					case 0:
-						p.Markers = slices.Delete(p.Markers, i, i+1)
-					case 1:
-						p.Markers = []int{}
-					default:
-						return
-					}
-					u.fail(p.commit(false))
-				} else {
-					u.beginHandleDrag(x, drag{kind: "marker", index: i, start: m})
-				}
-				return
-			}
+	u.refreshPlaybackAudio()
+	if target.kind == "marker" {
+		if msg != w.WM_RBUTTONDOWN {
+			u.beginHandleDrag(x, target)
+			return
 		}
+		switch u.menu([]string{tr("Remove marker", "Убрать метку", "删除标记"), tr("Clear markers", "Убрать все метки", "清除标记")}, -1) {
+		case 0:
+			p.Markers = slices.Delete(p.Markers, target.index, target.index+1)
+		case 1:
+			p.Markers = []int{}
+		default:
+			return
+		}
+		u.fail(p.commit(false))
+		return
 	}
 	if msg == w.WM_RBUTTONDOWN {
 		if g != nil {
@@ -300,14 +389,8 @@ func (u *window) mouse(msg uint32, x, y int) {
 		p.B = &r
 		return
 	}
-	if g != nil {
-		kind := "move"
-		if abs(x-u.x(g.Start)) <= 6 {
-			kind = "left"
-		} else if abs(x-u.x(g.End)) <= 6 {
-			kind = "right"
-		}
-		u.beginHandleDrag(x, drag{kind: kind, part: g, start: g.Start, end: g.End})
+	if g != nil || target.kind == "resize" && !key(w.VK_SHIFT) {
+		u.beginHandleDrag(x, target)
 	} else {
 		anchor := pos
 		if key(w.VK_SHIFT) {

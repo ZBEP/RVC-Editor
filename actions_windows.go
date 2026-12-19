@@ -15,12 +15,15 @@ import (
 	w "github.com/lxn/win"
 )
 
+var statusLine = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
 func (u *window) status(s string) {
+	u.savedPath = ""
 	u.log = append(u.log, s)
 	if len(u.log) > 60 {
 		u.log = u.log[1:]
 	}
-	u.message = strings.Join(strings.Fields(s), " ")
+	u.message = statusLine.Replace(s)
 	u.invalidate()
 }
 func (u *window) fail(err error) bool {
@@ -33,7 +36,12 @@ func (u *window) fail(err error) bool {
 	}
 	return true
 }
-func (u *window) post(f func()) { u.callbacks <- f; w.PostMessage(u.h, w.WM_APP, 0, 0) }
+func (u *window) post(f func()) {
+	u.callbacks <- f
+	if u.h != 0 {
+		w.PostMessage(u.h, w.WM_APP, 0, 0)
+	}
+}
 
 // The worker reads immutable job inputs. Only the window thread changes the project.
 func (u *window) work(task func(context.Context) (func() error, error), discard ...func()) {
@@ -48,7 +56,11 @@ func (u *window) work(task func(context.Context) (func() error, error), discard 
 	go func() {
 		finish, err := task(ctx)
 		u.post(func() {
-			if ctx.Err() != nil {
+			// A completed export has already published the file. A late Cancel
+			// must not turn it into a reported failure.
+			saving := u.saving
+			u.saving = ""
+			if saving == "" && ctx.Err() != nil {
 				err = ctx.Err()
 			}
 			cancel()
@@ -59,6 +71,9 @@ func (u *window) work(task func(context.Context) (func() error, error), discard 
 				}
 			}
 			u.layout()
+			if saving != "" && err != nil {
+				u.closing = false
+			}
 			if u.closing {
 				u.close()
 				return
@@ -66,7 +81,13 @@ func (u *window) work(task func(context.Context) (func() error, error), discard 
 			if err == nil && finish != nil {
 				err = finish()
 			}
-			if !u.fail(err) {
+			if u.fail(err) {
+				return
+			}
+			if saving != "" {
+				u.status(tr("Saved", "Сохранено", "已保存") + "   " + saving)
+				u.savedPath = saving
+			} else {
 				u.status(fmt.Sprintf("%s    %.2f s", tr("Done", "Готово", "完成"), time.Since(start).Seconds()))
 			}
 			u.invalidate()
@@ -98,16 +119,27 @@ func (u *window) play() {
 	u.playFrom(start, start, end)
 }
 
+func (p *Project) playbackAudio() (Audio, string) {
+	if p.Track == "result" && p.Result.audio.frames() > 0 {
+		return p.Result.audio, "M"
+	}
+	return p.Source.audio, p.Mode
+}
+
+func (u *window) refreshPlaybackAudio() {
+	if u.player.h != 0 {
+		// Use the new track or mix for the next buffer, without seeking.
+		u.player.audio, u.player.mode = u.p.playbackAudio()
+	}
+}
+
 func (u *window) playFrom(origin, start, end int) {
 	p := u.p
 	u.stop()
 	if p == nil || start < origin || start >= end || end > p.n() {
 		return
 	}
-	a, mode := p.Source.audio, p.Mode
-	if p.Track == "result" && p.Result.audio.frames() > 0 {
-		a, mode = p.Result.audio, "M"
-	}
+	a, mode := p.playbackAudio()
 	device := 0
 	if u.s.DeviceID != "" || len(u.devices) > 0 && u.s.Device != u.devices[0].Name {
 		idx := u.refreshDevices()
@@ -146,7 +178,9 @@ func (u *window) close() {
 	u.stopMotion()
 	if u.cancel != nil {
 		u.closing = true
-		u.cancel()
+		if u.saving == "" {
+			u.cancel()
+		}
 		return
 	}
 	u.closing = false
@@ -349,7 +383,12 @@ func (u *window) action(k string) {
 		}
 		return
 	case "open":
-		u.load(u.file(false))
+		u.load(u.openFile())
+		return
+	case "showExport":
+		if u.savedPath != "" {
+			u.fail(showExport(u.savedPath))
+		}
 		return
 	case "release":
 		u.engine.Close()
@@ -406,12 +445,9 @@ func (u *window) action(k string) {
 			u.status(tr("No result", "Нет результата", "暂无结果"))
 			return
 		}
-		if path := u.file(true); path != "" {
-			if strings.EqualFold(filepath.Clean(path), filepath.Clean(p.Path)) {
-				u.fail(errors.New(tr("Choose a different file", "Выберите другое имя файла", "请选择其他文件")))
-				return
-			}
-			u.work(func(context.Context) (func() error, error) { return nil, writeWAV(path, a, 0, a.frames(), "F", true) })
+		path, err := saveWAVDialog(u.h, exportName(p.Path, u.s.Model))
+		if !u.fail(err) && path != "" {
+			u.exportResult(path)
 		}
 		return
 	}
@@ -575,7 +611,7 @@ func (u *window) editorKey(k int, ctrl, shift, repeat bool) bool {
 	if u.batchPage || u.p == nil || u.cancel != nil && k != 32 {
 		return false
 	}
-	if repeat && (k == w.VK_SPACE || ctrl && (k == 'C' || k == 'V')) {
+	if repeat && (k == w.VK_SPACE || ctrl && (k == 'C' || k == 'V' || k == 'S')) {
 		return true
 	}
 	p := u.p
